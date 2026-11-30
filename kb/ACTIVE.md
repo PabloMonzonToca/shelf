@@ -1,28 +1,44 @@
 # Active work
 
-State as of 2026-11-30, checked with `gh issue list` and `gh pr list`.
+State as of 2026-11-30, after the first parallel round. `main` is at `c246f12`; checked with `gh issue list` and `gh pr list`.
 
 ## Current objective
 
-Get shelf ready for book clubs ([S7, #12](https://github.com/PabloMonzonToca/shelf/issues/12)), starting with tags. C1 goes before C2 ([D-0001](decisions/D-0001-storage-change-order.md)).
+Get shelf ready for book clubs ([S7, #12](https://github.com/PabloMonzonToca/shelf/issues/12)). Tags (C1) and the versioned file format (C2) are now in `main`, in that order ([D-0001](decisions/D-0001-storage-change-order.md)).
 
 ## Next step
 
-Start tracks A, B and C at the same time, one session each, with the kickoff prompts in [kb/kickoffs/](kickoffs/). B (C1, [#10](https://github.com/PabloMonzonToca/shelf/issues/10)) is the first link of the storage chain: C (C2) can't merge until C1 is in `main`.
+No track is running. Two pieces of work are open; which one goes first is a person's call:
 
-## Active tracks
+- **S7, [#12](https://github.com/PabloMonzonToca/shelf/issues/12).** Its acceptance criteria ask, before any code, for the open questions and two or three options in a comment on the issue, and for a person to choose one.
+- **CI on Python 3.10, [#17](https://github.com/PabloMonzonToca/shelf/issues/17).** Ready, priority 10.0 in [kb/tracks.md](tracks.md#ci-on-python-310). The suite passes on 3.10 (77 tests, 2026-11-30).
+
+## Tracks
 
 | Track | Issue | PR | State | Next gate |
 | --- | --- | --- | --- | --- |
-| [A: export and remove](tracks.md#a-export-and-remove), priority 5.5 | [#7](https://github.com/PabloMonzonToca/shelf/issues/7) (S4), then [#8](https://github.com/PabloMonzonToca/shelf/issues/8) (S5) | none yet | Not started. Kickoff: [a.md](kickoffs/a.md) | S4 PR open, tests and Stop hook pass |
-| [B: tags](tracks.md#b-tags), priority 5.0 | [#10](https://github.com/PabloMonzonToca/shelf/issues/10) (C1) | none yet | Not started. Kickoff: [c1.md](kickoffs/c1.md) | PR open, tests and Stop hook pass |
-| [C: file format version](tracks.md#c-file-format-version), priority 4.5 | [#11](https://github.com/PabloMonzonToca/shelf/issues/11) (C2) | none yet | Not started. Kickoff: [c2.md](kickoffs/c2.md). Starts with B; merges after C1 ([D-0001](decisions/D-0001-storage-change-order.md)) | Part without `tags` done with the suite green; then C1 merged |
-| [CI on Python 3.10](tracks.md#ci-on-python-310), priority 10.0 | [#17](https://github.com/PabloMonzonToca/shelf/issues/17) | none yet | Ready, not in the current round. The suite already passes on 3.10.22 | Workflow PR open, green on 3.10 and the latest Python |
+| [A: export and remove](tracks.md#a-export-and-remove) | [#7](https://github.com/PabloMonzonToca/shelf/issues/7) (S4), [#8](https://github.com/PabloMonzonToca/shelf/issues/8) (S5) | [#22](https://github.com/PabloMonzonToca/shelf/pull/22), [#23](https://github.com/PabloMonzonToca/shelf/pull/23) | Done: merged 2026-11-30, issues closed | none |
+| [B: tags](tracks.md#b-tags) | [#10](https://github.com/PabloMonzonToca/shelf/issues/10) (C1) | [#24](https://github.com/PabloMonzonToca/shelf/pull/24) | Done: merged 2026-11-30, issue closed | none |
+| [C: file format version](tracks.md#c-file-format-version) | [#11](https://github.com/PabloMonzonToca/shelf/issues/11) (C2) | [#25](https://github.com/PabloMonzonToca/shelf/pull/25), kickoff update [#26](https://github.com/PabloMonzonToca/shelf/pull/26) | Done: merged 2026-11-30 after C1, issue closed | none |
+| [CI on Python 3.10](tracks.md#ci-on-python-310), priority 10.0 | [#17](https://github.com/PabloMonzonToca/shelf/issues/17) | none yet | Ready, not started | Workflow PR open, green on 3.10 and the latest Python |
 | Alignment: PRs, merges and issues agree | none | none | Ongoing | Review before each track's PR merges |
 
 ## Blockers
 
-- C2 can't merge until C1 is merged. Since 2026-11-30 it starts in parallel: first everything that doesn't depend on `tags`, then, after C1 merges, a rebase and the `tags` part (`tags` in version 2, and a migration from version 1 that accepts files with and without `tags`). The «Coordinación» sections of [#10](https://github.com/PabloMonzonToca/shelf/issues/10) and [#11](https://github.com/PabloMonzonToca/shelf/issues/11) say the same.
+None.
+
+## Left open by the round
+
+These were found during the round and are neither decided nor fixed. None has an issue yet.
+
+- **C2, file shapes the 2026-11-30 rules don't cover.**
+  - A version 2 file whose `books` isn't a list: `{}` loads as an empty shelf, and `"x"` ends in a traceback.
+  - An invalid book record, which ends in a `TypeError` traceback.
+
+  Both are listed under "Not verified" in #25.
+- **`shelf/cli.py:32-36` only catches `ShelfError`,** so any other unexpected error ends in a traceback. This predates C2.
+- **`docs/architecture.md:31-32` is out of date.** It lists which commands modify the shelf and which don't, but leaves out `export`, `remove` and `stats`.
+- **The Markdown export only escapes `|`.** A newline in a title or author breaks the table row. #7's criteria don't cover this case.
 
 ## Links
 
@@ -30,5 +46,4 @@ Start tracks A, B and C at the same time, one session each, with the kickoff pro
 - Rules and definition of done: [AGENTS.md](../AGENTS.md)
 - Decisions: [kb/decisions/](decisions/)
 - Tracks, the files each one owns, merge order and priorities: [kb/tracks.md](tracks.md)
-- Kickoff prompts for the current round: [kb/kickoffs/](kickoffs/)
-- Track done: `python3 -m unittest` passes, the Stop hook passes, tag tests fail if the implementation is reverted, C1 merged so C2 can include `tags` in version 2.
+- Kickoff prompts of the 2026-11-30 round: [kb/kickoffs/](kickoffs/)
