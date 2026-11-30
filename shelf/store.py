@@ -65,6 +65,13 @@ class Store:
         self.save(books)
         return book
 
+    def remove(self, book_id: int) -> Book:
+        """Delete a book and return it. The other books keep their ids."""
+        books = self.load()
+        book = find(books, book_id)
+        self.save([other for other in books if other is not book])
+        return book
+
 
 def find(books: list[Book], book_id: int) -> Book:
     for book in books:
