@@ -49,10 +49,12 @@ class Store:
         temporary.write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
         temporary.replace(self.path)
 
-    def add(self, title: str, author: str, status: str = "to-read") -> Book:
+    def add(
+        self, title: str, author: str, status: str = "to-read", tags: list[str] | None = None
+    ) -> Book:
         books = self.load()
         next_id = max((book.id for book in books), default=0) + 1
-        book = Book(id=next_id, title=title, author=author)
+        book = Book(id=next_id, title=title, author=author, tags=list(tags or []))
         book.move_to(status)
         books.append(book)
         self.save(books)
