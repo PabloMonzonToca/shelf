@@ -41,6 +41,9 @@ def run(args: argparse.Namespace, store: Store) -> int:
         args.parser.error("title must not be empty")
     if args.status not in STATUSES:
         args.parser.error(f"unknown status {args.status!r} (use to-read, reading or done)")
-    book = store.add(args.title, args.author, args.status, normalize_tags(args.tags))
+    tags = normalize_tags(args.tags)
+    if "" in tags:
+        args.parser.error("tag must not be empty")
+    book = store.add(args.title, args.author, args.status, tags)
     print(f"Added {book}")
     return 0

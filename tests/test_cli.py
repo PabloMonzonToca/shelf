@@ -63,6 +63,11 @@ class AddCommandTest(ShelfTestCase):
 
         self.assertAddIsRejected(result, "shelf add: error: title must not be empty")
 
+    def test_a_tag_of_only_spaces_is_a_usage_error(self):
+        result = self.shelf("add", "Dune", "Frank Herbert", "--tag", "sci-fi", "--tag", "  ")
+
+        self.assertAddIsRejected(result, "shelf add: error: tag must not be empty")
+
     def test_an_unknown_status_is_a_usage_error_naming_the_valid_ones(self):
         result = self.shelf("add", "Dune", "Frank Herbert", "--status", "finished")
 
@@ -155,6 +160,44 @@ class ListCommandTest(ShelfTestCase):
         self.assertEqual(result.stdout.splitlines(), [
             "#2 [reading] Kindred by Octavia E. Butler (sci-fi)",
         ])
+
+    def test_tag_with_no_matches_says_so(self):
+        self.add_tagged_books()
+
+        result = self.shelf("list", "--tag", " Horror ")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "No books with tag horror.\n")
+
+    def test_tag_on_an_empty_shelf_says_no_books_match(self):
+        result = self.shelf("list", "--tag", "sci-fi")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "No books with tag sci-fi.\n")
+
+    def test_tag_and_status_with_no_matches_name_both_filters(self):
+        self.add_tagged_books()
+
+        result = self.shelf("list", "--status", "reading", "--tag", "classics")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "No books with status reading and tag classics.\n")
+
+    def test_tag_with_a_status_nobody_has_keeps_the_status_message(self):
+        self.add_tagged_books()
+
+        result = self.shelf("list", "--status", "done", "--tag", "sci-fi")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "No books with status done.\n")
+
+    def test_a_list_tag_of_only_spaces_is_a_usage_error(self):
+        result = self.shelf("list", "--tag", "  ")
+
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("usage: shelf list", result.stderr)
+        self.assertTrue(result.stderr.endswith("shelf list: error: tag must not be empty\n"))
 
     def test_an_invalid_status_is_a_usage_error_naming_the_valid_ones(self):
         result = self.shelf("list", "--status", "banana")
