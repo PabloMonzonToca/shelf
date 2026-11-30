@@ -1,18 +1,39 @@
+import dataclasses
 import json
 import os
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from shelf.models import SCHEMA_VERSION
+from shelf.models import SCHEMA_VERSION, Book
 from shelf.store import BookNotFound, ShelfError, Store, UnsupportedVersion, default_path
 from tests.support import ShelfTestCase
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 # Written by `shelf` before the file had a version (version 1): an unwrapped
-# list of books, exactly as `Store.save` wrote it then.
+# list of books, exactly as `Store.save` wrote it then. Version 1 files come
+# from before tags existed (#10) and from after.
 VERSION_1_WITHOUT_TAGS = FIXTURES / "shelf-v1-without-tags.json"
+VERSION_1_WITH_TAGS = FIXTURES / "shelf-v1-with-tags.json"
+
+# Each version 1 fixture, with the tags its books have once loaded.
+VERSION_1_FIXTURES = {
+    VERSION_1_WITHOUT_TAGS: [[], [], []],
+    VERSION_1_WITH_TAGS: [["sci-fi", "classics"], ["book club"], []],
+}
+
+# The fields of a stored book in each version of the shelf file. When the
+# fields of Book change, raise SCHEMA_VERSION and add the new version here.
+STORED_FIELDS = {
+    1: [
+        {"id", "title", "author", "status", "added_at", "finished_at"},
+        {"id", "title", "author", "status", "added_at", "finished_at", "tags"},
+    ],
+    2: [
+        {"id", "title", "author", "status", "added_at", "finished_at", "tags"},
+    ],
+}
 
 
 class StoreTest(ShelfTestCase):
@@ -106,45 +127,80 @@ class VersionedFileTest(ShelfTestCase):
         self.shelf_path.write_bytes(fixture.read_bytes())
         return json.loads(fixture.read_text(encoding="utf-8"))
 
-    def test_a_version_1_file_loads(self):
-        records = self.use_fixture(VERSION_1_WITHOUT_TAGS)
+    def loaded_records(self, fixture: Path) -> list[dict]:
+        """The fixture's books as version 2 records: with tags, empty if missing."""
+        records = json.loads(fixture.read_text(encoding="utf-8"))
+        tags = VERSION_1_FIXTURES[fixture]
+        return [dict(record, tags=book_tags) for record, book_tags in zip(records, tags)]
 
-        books = self.store.load()
+    def test_a_version_1_file_loads_with_or_without_tags(self):
+        for fixture in VERSION_1_FIXTURES:
+            with self.subTest(fixture=fixture.name):
+                self.use_fixture(fixture)
 
-        self.assertEqual([b.to_dict() for b in books], [dict(r, tags=[]) for r in records])
+                books = self.store.load()
+
+                self.assertEqual([b.to_dict() for b in books], self.loaded_records(fixture))
 
     def test_saving_a_version_1_file_writes_version_2_with_the_same_books(self):
-        records = self.use_fixture(VERSION_1_WITHOUT_TAGS)
+        for fixture in VERSION_1_FIXTURES:
+            with self.subTest(fixture=fixture.name):
+                self.use_fixture(fixture)
 
-        self.store.save(self.store.load())
+                self.store.save(self.store.load())
 
-        data = json.loads(self.shelf_path.read_text(encoding="utf-8"))
-        self.assertEqual(data, {
-            "version": 2,
-            "books": [dict(record, tags=[]) for record in records],
-        })
+                data = json.loads(self.shelf_path.read_text(encoding="utf-8"))
+                self.assertEqual(data, {"version": 2, "books": self.loaded_records(fixture)})
+                self.assertTrue(all("tags" in book for book in data["books"]))
 
     def test_listing_a_version_1_file_does_not_change_a_byte(self):
-        self.use_fixture(VERSION_1_WITHOUT_TAGS)
-        before = self.shelf_path.read_bytes()
+        for fixture in VERSION_1_FIXTURES:
+            with self.subTest(fixture=fixture.name):
+                self.use_fixture(fixture)
+                before = self.shelf_path.read_bytes()
 
-        result = self.shelf("list")
+                result = self.shelf("list")
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Kindred", result.stdout)
-        self.assertEqual(self.shelf_path.read_bytes(), before)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Kindred", result.stdout)
+                self.assertEqual(self.shelf_path.read_bytes(), before)
 
     def test_the_next_command_that_saves_writes_version_2(self):
-        records = self.use_fixture(VERSION_1_WITHOUT_TAGS)
+        for fixture in VERSION_1_FIXTURES:
+            with self.subTest(fixture=fixture.name):
+                self.use_fixture(fixture)
+                expected = self.loaded_records(fixture)
 
-        result = self.shelf("start", "1")
+                result = self.shelf("start", "1")
 
-        self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                data = json.loads(self.shelf_path.read_text(encoding="utf-8"))
+                self.assertEqual(data["version"], 2)
+                self.assertEqual([b["id"] for b in data["books"]], [r["id"] for r in expected])
+                self.assertEqual(data["books"][0]["status"], "reading")
+                self.assertEqual(data["books"][0]["tags"], expected[0]["tags"])
+                self.assertEqual(data["books"][1:], expected[1:])
+
+    def test_the_current_version_stores_exactly_the_fields_of_book(self):
+        # Fails when a field of Book is added or removed without raising
+        # SCHEMA_VERSION and adding the new version to STORED_FIELDS.
+        self.assertEqual(SCHEMA_VERSION, max(STORED_FIELDS))
+        (current,) = STORED_FIELDS[SCHEMA_VERSION]
+        self.assertEqual({field.name for field in dataclasses.fields(Book)}, current)
+
+        self.store.add("Dune", "Frank Herbert", tags=["sci-fi"])
         data = json.loads(self.shelf_path.read_text(encoding="utf-8"))
-        self.assertEqual(data["version"], 2)
-        self.assertEqual([b["id"] for b in data["books"]], [r["id"] for r in records])
-        self.assertEqual(data["books"][0]["status"], "reading")
-        self.assertEqual(data["books"][1:], [dict(r, tags=[]) for r in records[1:]])
+        self.assertEqual(set(data["books"][0]), current)
+
+    def test_the_version_1_fixtures_cover_every_version_1_field_set(self):
+        seen = []
+        for fixture in VERSION_1_FIXTURES:
+            for record in json.loads(fixture.read_text(encoding="utf-8")):
+                self.assertIn(set(record), STORED_FIELDS[1], fixture.name)
+                if set(record) not in seen:
+                    seen.append(set(record))
+
+        self.assertCountEqual(seen, STORED_FIELDS[1])
 
     def test_a_saved_file_loads_back_unchanged(self):
         self.store.add("Dune", "Frank Herbert")
