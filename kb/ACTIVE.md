@@ -14,8 +14,9 @@ Start C1: branch from `main`, implement tags in [#10](https://github.com/PabloMo
 
 | Track | Issue | PR | State | Next gate |
 | --- | --- | --- | --- | --- |
-| C1: book tags | [#10](https://github.com/PabloMonzonToca/shelf/issues/10) | none yet | Not started | PR open, tests and Stop hook pass |
-| C2: file format version 2, with `tags` | [#11](https://github.com/PabloMonzonToca/shelf/issues/11) | none yet | Waiting for C1 ([D-0001](decisions/D-0001-storage-change-order.md)) | C1 merged |
+| [CI on Python 3.10](tracks.md#ci-on-python-310), priority 10.0 | [#17](https://github.com/PabloMonzonToca/shelf/issues/17) | none yet | Not started. The suite already passes on 3.10.22 | Workflow PR open, green on 3.10 and the latest Python |
+| [Storage](tracks.md#storage): C1 → S5 → C2, priority 5.0 | [#10](https://github.com/PabloMonzonToca/shelf/issues/10) → [#8](https://github.com/PabloMonzonToca/shelf/issues/8) → [#11](https://github.com/PabloMonzonToca/shelf/issues/11) | none yet | Not started. C1 first; C2 waits for C1 ([D-0001](decisions/D-0001-storage-change-order.md)) | C1 PR open, tests and Stop hook pass |
+| [Export](tracks.md#export): S4, priority 5.0 | [#7](https://github.com/PabloMonzonToca/shelf/issues/7) | none yet | Not started | PR open, tests and Stop hook pass |
 | Alignment: PRs, merges and issues agree | none | none | Ongoing | Review before each track's PR merges |
 
 ## Blockers
@@ -27,4 +28,5 @@ Start C1: branch from `main`, implement tags in [#10](https://github.com/PabloMo
 - Practice IDs → GitHub numbers: [ISSUES.md](../ISSUES.md)
 - Rules and definition of done: [AGENTS.md](../AGENTS.md)
 - Decisions: [kb/decisions/](decisions/)
+- Tracks, the files each one owns, merge order and priorities: [kb/tracks.md](tracks.md)
 - Track done: `python3 -m unittest` passes, the Stop hook passes, tag tests fail if the implementation is reverted, C1 merged so C2 can include `tags` in version 2.
