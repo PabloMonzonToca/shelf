@@ -30,8 +30,15 @@ class BookNotFound(ShelfError):
 class UnsupportedVersion(ShelfError):
     """The shelf file has a version this program can't read."""
 
-    def __init__(self, version: object) -> None:
+    def __init__(self, version: int) -> None:
         super().__init__(f"unsupported shelf file version {version}")
+
+
+class InvalidShelfFile(ShelfError):
+    """The shelf file isn't a shelf file of any version."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"{path} is not a valid shelf file")
 
 
 def default_path() -> Path:
@@ -47,10 +54,13 @@ class Store:
     def load(self) -> list[Book]:
         if not self.path.exists():
             return []
-        data = json.loads(self.path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except ValueError as error:  # invalid JSON, an empty file or not UTF-8
+            raise InvalidShelfFile(self.path) from error
         # Loading never writes: a version 1 file stays as it is until the
         # next save.
-        return [Book.from_dict(record) for record in book_records(data)]
+        return [Book.from_dict(record) for record in book_records(data, self.path)]
 
     def save(self, books: list[Book]) -> None:
         data = {"version": SCHEMA_VERSION, "books": [book.to_dict() for book in books]}
@@ -79,13 +89,24 @@ class Store:
         return book
 
 
-def book_records(data: object) -> list:
-    """The book records in a parsed shelf file, whatever its version."""
+def book_records(data: object, path: Path) -> list:
+    """The book records in a parsed shelf file, whatever its version.
+
+    Version 1 is an unwrapped list. Every later version is an object whose
+    ``version`` is an integer (not a boolean); an integer this program doesn't
+    know is an unsupported version, even 1. Anything else isn't a shelf file.
+    """
     if isinstance(data, list):
         return data  # version 1: an unwrapped list of books
+    if not isinstance(data, dict):
+        raise InvalidShelfFile(path)
     version = data.get("version")
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise InvalidShelfFile(path)
     if version != SCHEMA_VERSION:
         raise UnsupportedVersion(version)
+    if "books" not in data:
+        raise InvalidShelfFile(path)
     return data["books"]
 
 

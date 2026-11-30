@@ -6,7 +6,14 @@ from pathlib import Path
 from unittest import mock
 
 from shelf.models import SCHEMA_VERSION, Book
-from shelf.store import BookNotFound, ShelfError, Store, UnsupportedVersion, default_path
+from shelf.store import (
+    BookNotFound,
+    InvalidShelfFile,
+    ShelfError,
+    Store,
+    UnsupportedVersion,
+    default_path,
+)
 from tests.support import ShelfTestCase
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -239,3 +246,95 @@ class VersionedFileTest(ShelfTestCase):
                 self.assertEqual(result.stderr, "shelf: error: unsupported shelf file version 99\n")
                 self.assertEqual(result.stdout, "")
                 self.assertEqual(self.shelf_path.read_bytes(), before)
+
+
+# Files that aren't a shelf file of any version (decided on 2026-11-30).
+NOT_SHELF_FILES = {
+    "invalid JSON": b"not json",
+    "truncated JSON": b'{"version": 2, "books": [',
+    "an empty file": b"",
+    "not UTF-8": b"\xff\xfe[]",
+    "a string at the top": b'"a shelf"',
+    "a number at the top": b"42",
+    "null at the top": b"null",
+    "an object without version": b'{"books": []}',
+    "version as a string": b'{"version": "2", "books": []}',
+    "version as a float": b'{"version": 2.0, "books": []}',
+    "version as a boolean": b'{"version": true, "books": []}',
+    "version null": b'{"version": null, "books": []}',
+    "version 2 without books": b'{"version": 2}',
+}
+
+# Integer versions this program doesn't know, with the number in the error.
+UNSUPPORTED_VERSIONS = {
+    "a wrapped version 1": (b'{"version": 1, "books": []}', 1),
+    "version 99": (b'{"version": 99, "books": []}', 99),
+    "version 99 without books": (b'{"version": 99}', 99),
+    "version 0": (b'{"version": 0, "books": []}', 0),
+}
+
+
+class MalformedFileTest(ShelfTestCase):
+    """Files that aren't valid shelf files stop every command, untouched."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.store = Store(self.shelf_path)
+
+    def test_a_file_that_is_not_a_shelf_file_is_an_error(self):
+        for case, content in NOT_SHELF_FILES.items():
+            with self.subTest(case):
+                self.shelf_path.write_bytes(content)
+
+                with self.assertRaises(InvalidShelfFile) as raised:
+                    self.store.load()
+
+                self.assertIsInstance(raised.exception, ShelfError)
+                self.assertEqual(
+                    str(raised.exception), f"{self.shelf_path} is not a valid shelf file"
+                )
+                self.assertEqual(self.shelf_path.read_bytes(), content)
+
+    def test_an_integer_version_this_program_does_not_know_is_unsupported(self):
+        for case, (content, version) in UNSUPPORTED_VERSIONS.items():
+            with self.subTest(case):
+                self.shelf_path.write_bytes(content)
+
+                with self.assertRaises(UnsupportedVersion) as raised:
+                    self.store.load()
+
+                self.assertEqual(
+                    str(raised.exception), f"unsupported shelf file version {version}"
+                )
+                self.assertEqual(self.shelf_path.read_bytes(), content)
+
+    def test_commands_refuse_a_file_that_is_not_a_shelf_file_and_leave_it_alone(self):
+        for case, content in NOT_SHELF_FILES.items():
+            for command in (["list"], ["add", "Dune", "Frank Herbert"]):
+                with self.subTest(case, command=command[0]):
+                    self.shelf_path.write_bytes(content)
+
+                    result = self.shelf(*command)
+
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(
+                        result.stderr,
+                        f"shelf: error: {self.shelf_path} is not a valid shelf file\n",
+                    )
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(self.shelf_path.read_bytes(), content)
+
+    def test_commands_refuse_an_unknown_integer_version_and_leave_the_file_alone(self):
+        for case, (content, version) in UNSUPPORTED_VERSIONS.items():
+            for command in (["list"], ["add", "Dune", "Frank Herbert"]):
+                with self.subTest(case, command=command[0]):
+                    self.shelf_path.write_bytes(content)
+
+                    result = self.shelf(*command)
+
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(
+                        result.stderr, f"shelf: error: unsupported shelf file version {version}\n"
+                    )
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(self.shelf_path.read_bytes(), content)
