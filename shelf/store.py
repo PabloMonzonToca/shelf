@@ -1,8 +1,10 @@
 """Reading and writing the shelf file.
 
 The shelf is one JSON file: ``~/.shelf.json``, or the file named by the
-``SHELF_PATH`` environment variable. The file is a JSON list with one object
-per book (see ``Book.to_dict``).
+``SHELF_PATH`` environment variable. The file is a JSON object,
+``{"version": SCHEMA_VERSION, "books": [...]}``, with one object per book (see
+``Book.to_dict``). Version 1 files, an unwrapped JSON list of books, still
+load; the next save writes the current version.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ import json
 import os
 from pathlib import Path
 
-from shelf.models import Book
+from shelf.models import SCHEMA_VERSION, Book
 
 PATH_VARIABLE = "SHELF_PATH"
 
@@ -23,6 +25,13 @@ class ShelfError(Exception):
 class BookNotFound(ShelfError):
     def __init__(self, book_id: int) -> None:
         super().__init__(f"no book with id {book_id}")
+
+
+class UnsupportedVersion(ShelfError):
+    """The shelf file has a version this program can't read."""
+
+    def __init__(self, version: object) -> None:
+        super().__init__(f"unsupported shelf file version {version}")
 
 
 def default_path() -> Path:
@@ -38,15 +47,17 @@ class Store:
     def load(self) -> list[Book]:
         if not self.path.exists():
             return []
-        records = json.loads(self.path.read_text(encoding="utf-8"))
-        return [Book.from_dict(record) for record in records]
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        # Loading never writes: a version 1 file stays as it is until the
+        # next save.
+        return [Book.from_dict(record) for record in book_records(data)]
 
     def save(self, books: list[Book]) -> None:
-        records = [book.to_dict() for book in books]
+        data = {"version": SCHEMA_VERSION, "books": [book.to_dict() for book in books]}
         # Write a temporary file and swap it in, so an interrupted save
         # never leaves a half-written shelf behind.
         temporary = self.path.with_name(self.path.name + ".tmp")
-        temporary.write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
+        temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         temporary.replace(self.path)
 
     def add(
@@ -66,6 +77,16 @@ class Store:
         book.move_to(status)
         self.save(books)
         return book
+
+
+def book_records(data: object) -> list:
+    """The book records in a parsed shelf file, whatever its version."""
+    if isinstance(data, list):
+        return data  # version 1: an unwrapped list of books
+    version = data.get("version")
+    if version != SCHEMA_VERSION:
+        raise UnsupportedVersion(version)
+    return data["books"]
 
 
 def find(books: list[Book], book_id: int) -> Book:

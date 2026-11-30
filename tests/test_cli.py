@@ -34,14 +34,14 @@ class AddCommandTest(ShelfTestCase):
 
         data = json.loads(self.shelf_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(data[0]["tags"], ["sci-fi", "classics"])
+        self.assertEqual(data["books"][0]["tags"], ["sci-fi", "classics"])
 
     def test_without_tag_the_book_is_saved_with_no_tags(self):
         self.shelf("add", "Dune", "Frank Herbert")
 
         data = json.loads(self.shelf_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(data[0]["tags"], [])
+        self.assertEqual(data["books"][0]["tags"], [])
 
     def assertAddIsRejected(self, result, error_line):
         self.assertEqual(result.returncode, 2)
