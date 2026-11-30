@@ -1,3 +1,5 @@
+import json
+
 from tests.support import ShelfTestCase
 
 
@@ -13,6 +15,33 @@ class AddCommandTest(ShelfTestCase):
 
         self.assertTrue(self.shelf_path.exists())
         self.assertFalse((self.home / ".shelf.json").exists())
+
+    def test_add_with_repeated_tags_prints_them_after_the_author(self):
+        result = self.shelf(
+            "add", "Dune", "Frank Herbert", "--tag", "sci-fi", "--tag", "classics"
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout, "Added #1 [to-read] Dune by Frank Herbert (sci-fi, classics)\n"
+        )
+
+    def test_tags_are_lowercased_trimmed_and_deduplicated_in_first_seen_order(self):
+        self.shelf(
+            "add", "Dune", "Frank Herbert",
+            "--tag", "Sci-Fi", "--tag", " CLASSICS ", "--tag", " sci-fi ", "--tag", "classics",
+        )
+
+        data = json.loads(self.shelf_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(data[0]["tags"], ["sci-fi", "classics"])
+
+    def test_without_tag_the_book_is_saved_with_no_tags(self):
+        self.shelf("add", "Dune", "Frank Herbert")
+
+        data = json.loads(self.shelf_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(data[0]["tags"], [])
 
     def assertAddIsRejected(self, result, error_line):
         self.assertEqual(result.returncode, 2)
@@ -33,6 +62,11 @@ class AddCommandTest(ShelfTestCase):
         result = self.shelf("add", "   ", "Frank Herbert")
 
         self.assertAddIsRejected(result, "shelf add: error: title must not be empty")
+
+    def test_a_tag_of_only_spaces_is_a_usage_error(self):
+        result = self.shelf("add", "Dune", "Frank Herbert", "--tag", "sci-fi", "--tag", "  ")
+
+        self.assertAddIsRejected(result, "shelf add: error: tag must not be empty")
 
     def test_an_unknown_status_is_a_usage_error_naming_the_valid_ones(self):
         result = self.shelf("add", "Dune", "Frank Herbert", "--status", "finished")
@@ -87,6 +121,83 @@ class ListCommandTest(ShelfTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "No books with status reading.\n")
+
+    def add_tagged_books(self):
+        self.shelf("add", "Dune", "Frank Herbert", "--tag", "sci-fi", "--tag", "classics")
+        self.shelf("add", "Kindred", "Octavia E. Butler", "--status", "reading", "--tag", "sci-fi")
+        self.shelf("add", "Beloved", "Toni Morrison", "--status", "reading")
+        self.shelf("add", "Emma", "Jane Austen", "--tag", "classics")
+
+    def test_list_shows_tags_and_untagged_books_as_before(self):
+        self.add_tagged_books()
+
+        result = self.shelf("list")
+
+        self.assertEqual(result.stdout.splitlines(), [
+            "#1 [to-read] Dune by Frank Herbert (sci-fi, classics)",
+            "#2 [reading] Kindred by Octavia E. Butler (sci-fi)",
+            "#3 [reading] Beloved by Toni Morrison",
+            "#4 [to-read] Emma by Jane Austen (classics)",
+        ])
+
+    def test_tag_shows_only_matching_books_ignoring_case(self):
+        self.add_tagged_books()
+
+        result = self.shelf("list", "--tag", "SCI-FI")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "#1 [to-read] Dune by Frank Herbert (sci-fi, classics)",
+            "#2 [reading] Kindred by Octavia E. Butler (sci-fi)",
+        ])
+
+    def test_tag_and_status_together_show_books_matching_both(self):
+        self.add_tagged_books()
+
+        result = self.shelf("list", "--tag", "sci-fi", "--status", "reading")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "#2 [reading] Kindred by Octavia E. Butler (sci-fi)",
+        ])
+
+    def test_tag_with_no_matches_says_so(self):
+        self.add_tagged_books()
+
+        result = self.shelf("list", "--tag", " Horror ")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "No books with tag horror.\n")
+
+    def test_tag_on_an_empty_shelf_says_no_books_match(self):
+        result = self.shelf("list", "--tag", "sci-fi")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "No books with tag sci-fi.\n")
+
+    def test_tag_and_status_with_no_matches_name_both_filters(self):
+        self.add_tagged_books()
+
+        result = self.shelf("list", "--status", "reading", "--tag", "classics")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "No books with status reading and tag classics.\n")
+
+    def test_tag_with_a_status_nobody_has_keeps_the_status_message(self):
+        self.add_tagged_books()
+
+        result = self.shelf("list", "--status", "done", "--tag", "sci-fi")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "No books with status done.\n")
+
+    def test_a_list_tag_of_only_spaces_is_a_usage_error(self):
+        result = self.shelf("list", "--tag", "  ")
+
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("usage: shelf list", result.stderr)
+        self.assertTrue(result.stderr.endswith("shelf list: error: tag must not be empty\n"))
 
     def test_an_invalid_status_is_a_usage_error_naming_the_valid_ones(self):
         result = self.shelf("list", "--status", "banana")

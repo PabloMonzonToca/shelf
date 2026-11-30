@@ -21,6 +21,8 @@ class Book:
     status: str = "to-read"
     added_at: str = field(default_factory=now)
     finished_at: str | None = None
+    # A default keeps shelf files written before tags existed loadable.
+    tags: list[str] = field(default_factory=list)
 
     def move_to(self, status: str) -> None:
         """Change the status and record when the book was finished."""
@@ -35,4 +37,7 @@ class Book:
         return cls(**data)
 
     def __str__(self) -> str:
-        return f"#{self.id} [{self.status}] {self.title} by {self.author}"
+        line = f"#{self.id} [{self.status}] {self.title} by {self.author}"
+        if self.tags:
+            line += f" ({', '.join(self.tags)})"
+        return line
