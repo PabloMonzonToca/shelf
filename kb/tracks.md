@@ -10,7 +10,9 @@ A track is work that one session does in its own worktree and branch.
 
 ## Current round (2026-11-30)
 
-Tracks A, B and C run at the same time, each one with a kickoff prompt in [`kb/kickoffs/`](kickoffs/). The CI track is ready, but it isn't part of this round.
+**Finished on 2026-11-30.** All the round's pull requests are merged: #22, #23, #24, #25 and #26. The current state is in [`kb/ACTIVE.md`](ACTIVE.md).
+
+Tracks A, B and C ran at the same time, each one with a kickoff prompt in [`kb/kickoffs/`](kickoffs/). The CI track is ready, but it wasn't part of this round.
 
 C2 starts at the same time as C1 instead of waiting for it. This changes **when C2 starts**, not the merge order: C2 first does everything that doesn't depend on `tags`, then rebases on `main` once C1 has merged, adds the `tags` part, and only then opens its pull request.
 
