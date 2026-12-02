@@ -513,3 +513,68 @@ class InvalidBooksTest(ShelfTestCase):
                     )
                     self.assertEqual(result.stdout, "")
                     self.assertEqual(self.shelf_path.read_bytes(), content)
+
+
+# Files with a key twice in the same object. json would keep only the last
+# value, and the next save would drop the other one (#29, review 2).
+REPEATED_KEYS = {
+    "a title twice in a book": (
+        b'{"version": 2, "books": [{"id": 1, "title": "Dune", "title": "Kindred",'
+        b' "author": "Frank Herbert"}]}',
+        "title",
+    ),
+    "books twice": (
+        b'{"version": 2, "books": [{"id": 1, "title": "Dune", "author": "Frank Herbert"}],'
+        b' "books": []}',
+        "books",
+    ),
+    "version twice": (b'{"version": 2, "version": 2, "books": []}', "version"),
+    "a key twice in a version 1 book": (
+        b'[{"id": 1, "title": "Dune", "author": "Frank Herbert", "author": "F. H."}]',
+        "author",
+    ),
+}
+
+
+class RepeatedKeyTest(ShelfTestCase):
+    """A key twice in the same object stops every command, untouched."""
+
+    def test_a_key_twice_in_the_same_object_is_an_error(self):
+        for case, (content, key) in REPEATED_KEYS.items():
+            with self.subTest(case):
+                self.shelf_path.write_bytes(content)
+
+                with self.assertRaises(InvalidShelfFile) as raised:
+                    Store(self.shelf_path).load()
+
+                self.assertEqual(
+                    str(raised.exception),
+                    f'{self.shelf_path} is not a valid shelf file: '
+                    f'"{key}" appears twice in the same object',
+                )
+                self.assertEqual(self.shelf_path.read_bytes(), content)
+
+    def test_adding_to_a_file_with_a_key_twice_keeps_both_values(self):
+        content, key = REPEATED_KEYS["a title twice in a book"]
+        self.shelf_path.write_bytes(content)
+
+        result = self.shelf("add", "Kindred", "Octavia E. Butler")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr,
+            f'shelf: error: {self.shelf_path} is not a valid shelf file: '
+            f'"{key}" appears twice in the same object\n',
+        )
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.shelf_path.read_bytes(), content)
+
+    def test_the_same_key_in_different_objects_is_fine(self):
+        self.shelf_path.write_text(json.dumps({"version": 2, "books": [
+            {"id": 1, "title": "Dune", "author": "Frank Herbert"},
+            {"id": 2, "title": "Kindred", "author": "Octavia E. Butler"},
+        ]}), encoding="utf-8")
+
+        books = Store(self.shelf_path).load()
+
+        self.assertEqual([book.title for book in books], ["Dune", "Kindred"])

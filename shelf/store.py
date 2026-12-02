@@ -58,7 +58,13 @@ class Store:
         if not self.path.exists():
             return []
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(
+                self.path.read_text(encoding="utf-8"), object_pairs_hook=without_repeated_keys
+            )
+        except RepeatedKey as error:
+            raise InvalidShelfFile(
+                self.path, f'"{error.key}" appears twice in the same object'
+            ) from error
         except ValueError as error:  # invalid JSON, an empty file or not UTF-8
             raise InvalidShelfFile(self.path) from error
         # Loading never writes: a version 1 file stays as it is until the
@@ -102,6 +108,28 @@ class Store:
         return book
 
 
+class RepeatedKey(ValueError):
+    """A JSON object in the shelf file has the same key twice."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
+def without_repeated_keys(pairs: list[tuple[str, object]]) -> dict:
+    """Build a JSON object, refusing a repeated key.
+
+    ``json`` would keep only the last value, so the next save would drop the
+    others without a word.
+    """
+    data: dict = {}
+    for key, value in pairs:
+        if key in data:
+            raise RepeatedKey(key)
+        data[key] = value
+    return data
+
+
 def book_records(data: object, path: Path) -> list:
     """The book records in a parsed shelf file, whatever its version.
 
@@ -114,7 +142,7 @@ def book_records(data: object, path: Path) -> list:
     if not isinstance(data, dict):
         raise InvalidShelfFile(path)
     version = data.get("version")
-    if not isinstance(version, int) or isinstance(version, bool):
+    if not is_integer(version):
         raise InvalidShelfFile(path)
     if version != SCHEMA_VERSION:
         raise UnsupportedVersion(version)
