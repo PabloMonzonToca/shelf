@@ -98,7 +98,8 @@ class StatsCommandTest(ShelfTestCase):
             book(1, "to-read"),
             book(2, "to-read"),
             book(3, "reading"),
-            book(4, "banana"),
+            # No book with an unknown status: since #28 the shelf file refuses
+            # one (tests/test_store.py, InvalidBooksTest).
             book(5, "done", "2000-01-01T00:00:00+00:00"),
             book(6, "done", "2000-03-01T10:00:00+00:00"),
             book(7, "done", "2000-12-31T23:59:59+00:00"),
