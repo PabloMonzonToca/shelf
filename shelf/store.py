@@ -13,7 +13,7 @@ import json
 import os
 from pathlib import Path
 
-from shelf.models import SCHEMA_VERSION, Book
+from shelf.models import SCHEMA_VERSION, STATUSES, Book
 
 PATH_VARIABLE = "SHELF_PATH"
 
@@ -35,10 +35,13 @@ class UnsupportedVersion(ShelfError):
 
 
 class InvalidShelfFile(ShelfError):
-    """The shelf file isn't a shelf file of any version."""
+    """The shelf file isn't a shelf file of any version, or holds an invalid book."""
 
-    def __init__(self, path: Path) -> None:
-        super().__init__(f"{path} is not a valid shelf file")
+    def __init__(self, path: Path, problem: str | None = None) -> None:
+        message = f"{path} is not a valid shelf file"
+        if problem:
+            message += f": {problem}"
+        super().__init__(message)
 
 
 def default_path() -> Path:
@@ -55,12 +58,21 @@ class Store:
         if not self.path.exists():
             return []
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(
+                self.path.read_text(encoding="utf-8"), object_pairs_hook=without_repeated_keys
+            )
+        except RepeatedKey as error:
+            raise InvalidShelfFile(
+                self.path, f'"{error.key}" appears twice in the same object'
+            ) from error
         except ValueError as error:  # invalid JSON, an empty file or not UTF-8
             raise InvalidShelfFile(self.path) from error
         # Loading never writes: a version 1 file stays as it is until the
         # next save.
-        return [Book.from_dict(record) for record in book_records(data, self.path)]
+        return [
+            book_from_record(record, position, self.path)
+            for position, record in enumerate(book_records(data, self.path), start=1)
+        ]
 
     def save(self, books: list[Book]) -> None:
         data = {"version": SCHEMA_VERSION, "books": [book.to_dict() for book in books]}
@@ -96,6 +108,28 @@ class Store:
         return book
 
 
+class RepeatedKey(ValueError):
+    """A JSON object in the shelf file has the same key twice."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
+def without_repeated_keys(pairs: list[tuple[str, object]]) -> dict:
+    """Build a JSON object, refusing a repeated key.
+
+    ``json`` would keep only the last value, so the next save would drop the
+    others without a word.
+    """
+    data: dict = {}
+    for key, value in pairs:
+        if key in data:
+            raise RepeatedKey(key)
+        data[key] = value
+    return data
+
+
 def book_records(data: object, path: Path) -> list:
     """The book records in a parsed shelf file, whatever its version.
 
@@ -108,13 +142,69 @@ def book_records(data: object, path: Path) -> list:
     if not isinstance(data, dict):
         raise InvalidShelfFile(path)
     version = data.get("version")
-    if not isinstance(version, int) or isinstance(version, bool):
+    if not is_integer(version):
         raise InvalidShelfFile(path)
     if version != SCHEMA_VERSION:
         raise UnsupportedVersion(version)
     if "books" not in data:
         raise InvalidShelfFile(path)
+    if not isinstance(data["books"], list):
+        raise InvalidShelfFile(path, '"books" is not a list')
     return data["books"]
+
+
+def is_integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_text(value: object) -> bool:
+    return isinstance(value, str)
+
+
+# What each stored field of a book must hold, and how the error describes it.
+# Every field of Book has an entry; a test fails when one is missing.
+FIELD_RULES = {
+    "id": (is_integer, "an integer"),
+    "title": (is_text, "a string"),
+    "author": (is_text, "a string"),
+    "status": (
+        lambda value: is_text(value) and value in STATUSES,
+        f"one of {', '.join(STATUSES)}",
+    ),
+    "added_at": (is_text, "a string"),
+    "finished_at": (lambda value: value is None or is_text(value), "a string or null"),
+    "tags": (
+        lambda value: isinstance(value, list) and all(is_text(tag) for tag in value),
+        "a list of strings",
+    ),
+}
+
+# The fields every stored book has, in every version. The others have a
+# default in Book, so files written before them (version 1 without tags)
+# still load.
+REQUIRED_FIELDS = ("id", "title", "author")
+
+
+def book_from_record(record: object, position: int, path: Path) -> Book:
+    """The book stored in ``record``, the ``position``-th book of the file (from 1).
+
+    Raises InvalidShelfFile naming the book and the problem when the record
+    isn't an object, misses a required field, has a field Book doesn't know or
+    a field of the wrong type.
+    """
+    if not isinstance(record, dict):
+        raise InvalidShelfFile(path, f"book {position} is not an object")
+    for name in record:
+        if name not in FIELD_RULES:
+            raise InvalidShelfFile(path, f'book {position} has an unknown field "{name}"')
+    for name in REQUIRED_FIELDS:
+        if name not in record:
+            raise InvalidShelfFile(path, f'book {position} has no "{name}"')
+    for name, value in record.items():
+        is_valid, expected = FIELD_RULES[name]
+        if not is_valid(value):
+            raise InvalidShelfFile(path, f'book {position}: "{name}" must be {expected}')
+    return Book.from_dict(record)
 
 
 def find(books: list[Book], book_id: int) -> Book:

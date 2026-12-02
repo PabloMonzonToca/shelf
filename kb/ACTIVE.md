@@ -35,7 +35,7 @@ These were found during the round and are neither decided nor fixed. None has an
   - A version 2 file whose `books` isn't a list: `{}` loads as an empty shelf, and `"x"` ends in a traceback.
   - An invalid book record, which ends in a `TypeError` traceback.
 
-  Both are listed under "Not verified" in #25.
+  Both are listed under "Not verified" in #25. Now [#28](https://github.com/PabloMonzonToca/shelf/issues/28), with a pull request open for review (2026-12-02).
 - **`shelf/cli.py:32-36` only catches `ShelfError`,** so any other unexpected error ends in a traceback. This predates C2.
 - **`docs/architecture.md:31-32` is out of date.** It lists which commands modify the shelf and which don't, but leaves out `export`, `remove` and `stats`.
 - **The Markdown export only escapes `|`.** A newline in a title or author breaks the table row. #7's criteria don't cover this case.

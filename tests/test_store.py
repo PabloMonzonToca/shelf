@@ -7,6 +7,8 @@ from unittest import mock
 
 from shelf.models import SCHEMA_VERSION, Book
 from shelf.store import (
+    FIELD_RULES,
+    REQUIRED_FIELDS,
     BookNotFound,
     InvalidShelfFile,
     ShelfError,
@@ -338,3 +340,241 @@ class MalformedFileTest(ShelfTestCase):
                     )
                     self.assertEqual(result.stdout, "")
                     self.assertEqual(self.shelf_path.read_bytes(), content)
+
+
+# A valid version 2 book, which each case below breaks in one way.
+VALID_RECORD = {
+    "id": 1,
+    "title": "Dune",
+    "author": "Frank Herbert",
+    "status": "done",
+    "added_at": "2000-01-01T00:00:00+00:00",
+    "finished_at": "2000-02-01T00:00:00+00:00",
+    "tags": ["sci-fi"],
+}
+
+# Marks a field that broken() leaves out of the record.
+DROP = object()
+
+
+def broken(**changes) -> dict:
+    """VALID_RECORD with some fields changed, or removed when the value is DROP."""
+    record = dict(VALID_RECORD, **changes)
+    return {name: value for name, value in record.items() if value is not DROP}
+
+# A version 2 "books" that isn't a list.
+BOOKS_NOT_A_LIST = {
+    "an object": b'{"version": 2, "books": {}}',
+    "an object with a book in it": b'{"version": 2, "books": {"1": {"id": 1}}}',
+    "a string": b'{"version": 2, "books": "x"}',
+    "null": b'{"version": 2, "books": null}',
+    "a number": b'{"version": 2, "books": 1}',
+}
+
+# Book records that aren't valid books, with the problem the error names.
+# Each one is the second book of the file, after a valid one.
+INVALID_BOOKS = {
+    "a number": (1, "book 2 is not an object"),
+    "a string": ("Dune", "book 2 is not an object"),
+    "a list": ([1, "Dune"], "book 2 is not an object"),
+    "null": (None, "book 2 is not an object"),
+    "no id": (broken(id=DROP), 'book 2 has no "id"'),
+    "no title": (broken(title=DROP), 'book 2 has no "title"'),
+    "no author": (broken(author=DROP), 'book 2 has no "author"'),
+    "an unknown field": (broken(rating=5), 'book 2 has an unknown field "rating"'),
+    "id as a string": (broken(id="2"), 'book 2: "id" must be an integer'),
+    "id as a float": (broken(id=2.0), 'book 2: "id" must be an integer'),
+    "id as a boolean": (broken(id=True), 'book 2: "id" must be an integer'),
+    "title as a number": (broken(title=7), 'book 2: "title" must be a string'),
+    "author null": (broken(author=None), 'book 2: "author" must be a string'),
+    "an unknown status": (
+        broken(status="lost"), 'book 2: "status" must be one of to-read, reading, done'
+    ),
+    "status as a list": (
+        broken(status=["done"]), 'book 2: "status" must be one of to-read, reading, done'
+    ),
+    "added_at null": (broken(added_at=None), 'book 2: "added_at" must be a string'),
+    "finished_at as a number": (
+        broken(finished_at=2000), 'book 2: "finished_at" must be a string or null'
+    ),
+    "tags as a string": (broken(tags="sci-fi"), 'book 2: "tags" must be a list of strings'),
+    "a tag that is a number": (
+        broken(tags=["sci-fi", 1]), 'book 2: "tags" must be a list of strings'
+    ),
+}
+
+# Every command, with arguments that would work on a valid shelf.
+EVERY_COMMAND = (
+    ["list"],
+    ["add", "Kindred", "Octavia E. Butler"],
+    ["start", "1"],
+    ["finish", "1"],
+    ["search", "dune"],
+    ["stats"],
+    ["export", "--format", "csv"],
+    ["remove", "1", "--yes"],
+)
+
+
+class InvalidBooksTest(ShelfTestCase):
+    """Files whose books aren't valid books stop every command, untouched."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.store = Store(self.shelf_path)
+
+    def write_books(self, records: list, version: int = 2) -> bytes:
+        """Write a shelf file of ``version`` with ``records`` and return its bytes."""
+        data = records if version == 1 else {"version": version, "books": records}
+        content = (json.dumps(data) + "\n").encode("utf-8")
+        self.shelf_path.write_bytes(content)
+        return content
+
+    def assert_refused(self, content: bytes, problem: str) -> None:
+        with self.assertRaises(InvalidShelfFile) as raised:
+            self.store.load()
+
+        self.assertIsInstance(raised.exception, ShelfError)
+        self.assertEqual(
+            str(raised.exception), f"{self.shelf_path} is not a valid shelf file: {problem}"
+        )
+        self.assertEqual(self.shelf_path.read_bytes(), content)
+
+    def test_a_version_2_books_that_is_not_a_list_is_an_error(self):
+        for case, content in BOOKS_NOT_A_LIST.items():
+            with self.subTest(case):
+                self.shelf_path.write_bytes(content)
+
+                self.assert_refused(content, '"books" is not a list')
+
+    def test_an_invalid_book_is_an_error_naming_the_book_and_the_problem(self):
+        for version in (1, 2):
+            for case, (record, problem) in INVALID_BOOKS.items():
+                with self.subTest(case, version=version):
+                    content = self.write_books([VALID_RECORD, record], version)
+
+                    self.assert_refused(content, problem)
+
+    def test_the_first_invalid_book_is_the_one_reported(self):
+        content = self.write_books(
+            [VALID_RECORD, VALID_RECORD, broken(title=DROP), broken(author=DROP)]
+        )
+
+        self.assert_refused(content, 'book 3 has no "title"')
+
+    def test_a_book_with_only_the_required_fields_loads_with_the_defaults(self):
+        self.write_books([{"id": 1, "title": "Dune", "author": "Frank Herbert"}], version=1)
+
+        (book,) = self.store.load()
+
+        self.assertEqual(
+            (book.id, book.title, book.author, book.status, book.finished_at, book.tags),
+            (1, "Dune", "Frank Herbert", "to-read", None, []),
+        )
+
+    def test_every_valid_value_of_each_field_loads(self):
+        records = [
+            broken(id=1, status="to-read", finished_at=None, tags=[]),
+            broken(id=2, status="reading", finished_at=None, tags=["book club"]),
+            broken(id=3, status="done", title="", author=""),
+        ]
+        self.write_books(records)
+
+        books = self.store.load()
+
+        self.assertEqual([book.to_dict() for book in books], records)
+
+    def test_there_is_a_rule_for_every_field_of_book(self):
+        # Fails when a field is added to Book without saying what it may hold.
+        self.assertEqual(set(FIELD_RULES), {field.name for field in dataclasses.fields(Book)})
+        self.assertTrue(set(REQUIRED_FIELDS) <= set(FIELD_RULES))
+
+    def test_every_command_refuses_a_file_with_an_invalid_book_and_leaves_it_alone(self):
+        invalid_files = {
+            "books not a list": b'{"version": 2, "books": {}}\n',
+            "a book without title": self.write_books([VALID_RECORD, broken(id=2, title=DROP)]),
+        }
+        problems = {
+            "books not a list": '"books" is not a list',
+            "a book without title": 'book 2 has no "title"',
+        }
+        for case, content in invalid_files.items():
+            for command in EVERY_COMMAND:
+                with self.subTest(case, command=command[0]):
+                    self.shelf_path.write_bytes(content)
+
+                    result = self.shelf(*command)
+
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(
+                        result.stderr,
+                        f"shelf: error: {self.shelf_path} is not a valid shelf file: "
+                        f"{problems[case]}\n",
+                    )
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(self.shelf_path.read_bytes(), content)
+
+
+# Files with a key twice in the same object. json would keep only the last
+# value, and the next save would drop the other one (#29, review 2).
+REPEATED_KEYS = {
+    "a title twice in a book": (
+        b'{"version": 2, "books": [{"id": 1, "title": "Dune", "title": "Kindred",'
+        b' "author": "Frank Herbert"}]}',
+        "title",
+    ),
+    "books twice": (
+        b'{"version": 2, "books": [{"id": 1, "title": "Dune", "author": "Frank Herbert"}],'
+        b' "books": []}',
+        "books",
+    ),
+    "version twice": (b'{"version": 2, "version": 2, "books": []}', "version"),
+    "a key twice in a version 1 book": (
+        b'[{"id": 1, "title": "Dune", "author": "Frank Herbert", "author": "F. H."}]',
+        "author",
+    ),
+}
+
+
+class RepeatedKeyTest(ShelfTestCase):
+    """A key twice in the same object stops every command, untouched."""
+
+    def test_a_key_twice_in_the_same_object_is_an_error(self):
+        for case, (content, key) in REPEATED_KEYS.items():
+            with self.subTest(case):
+                self.shelf_path.write_bytes(content)
+
+                with self.assertRaises(InvalidShelfFile) as raised:
+                    Store(self.shelf_path).load()
+
+                self.assertEqual(
+                    str(raised.exception),
+                    f'{self.shelf_path} is not a valid shelf file: '
+                    f'"{key}" appears twice in the same object',
+                )
+                self.assertEqual(self.shelf_path.read_bytes(), content)
+
+    def test_adding_to_a_file_with_a_key_twice_keeps_both_values(self):
+        content, key = REPEATED_KEYS["a title twice in a book"]
+        self.shelf_path.write_bytes(content)
+
+        result = self.shelf("add", "Kindred", "Octavia E. Butler")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr,
+            f'shelf: error: {self.shelf_path} is not a valid shelf file: '
+            f'"{key}" appears twice in the same object\n',
+        )
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.shelf_path.read_bytes(), content)
+
+    def test_the_same_key_in_different_objects_is_fine(self):
+        self.shelf_path.write_text(json.dumps({"version": 2, "books": [
+            {"id": 1, "title": "Dune", "author": "Frank Herbert"},
+            {"id": 2, "title": "Kindred", "author": "Octavia E. Butler"},
+        ]}), encoding="utf-8")
+
+        books = Store(self.shelf_path).load()
+
+        self.assertEqual([book.title for book in books], ["Dune", "Kindred"])
